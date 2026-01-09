@@ -2,7 +2,7 @@
 
 import { db } from "@/app/_lib/prisma";
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import OpenAI from "openai";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import { GenerateAiReportSchema, generateAiReportSchema } from "./schema";
 
 const DUMMY_REPORT =
@@ -19,46 +19,37 @@ export const generateAiReport = async ({ month }: GenerateAiReportSchema) => {
   if (!hasPremiumPlan) {
     throw new Error("You need a premium plan to generate AI reports");
   }
-  if (!process.env.OPENAI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return DUMMY_REPORT;
   }
-  const openAi = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-  });
+  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
   // pegar as transações do mês recebido
+  const currentYear = new Date().getFullYear();
   const transactions = await db.transaction.findMany({
     where: {
       date: {
-        gte: new Date(`2024-${month}-01`),
-        lt: new Date(`2024-${month}-31`),
+        gte: new Date(`${currentYear}-${month}-01`),
+        lt: new Date(`${currentYear}-${month}-31`),
       },
     },
   });
-  // mandar as transações para o ChatGPT e pedir para ele gerar um relatório com insights
-  const content = `Gere um relatório com insights sobre as minhas finanças, com dicas e orientações de como 
-  melhorar minha vida financeira. As transações estão divididas por ponto e vírgula. A estrutura de cada uma 
-  é {DATA}-{TIPO}-{VALOR}-{CATEGORIA}. São elas:
-  ${transactions
+  // mandar as transações para o Gemini e pedir para ele gerar um relatório com insights
+  const content = `Você é um especialista em gestão e organização de finanças pessoais. Você ajuda as pessoas a organizarem melhor as suas finanças.
+
+Gere um relatório com insights sobre as minhas finanças, com dicas e orientações de como melhorar minha vida financeira. As transações estão divididas por ponto e vírgula. A estrutura de cada uma é {DATA}-{TIPO}-{VALOR}-{CATEGORIA}. São elas:
+${transactions
     .map(
       (transaction) =>
-        `${transaction.date.toLocaleDateString("pt-BR")}-R$${transaction.amount}-${transaction.type}-${transaction.category}`,
+        `${transaction.date.toLocaleDateString("pt-BR")}-${transaction.type}-R$${transaction.amount}-${transaction.category}`,
     )
     .join(";")}`;
-  const completion = await openAi.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages: [
-      {
-        role: "system",
-        content:
-          "Você é um especialista em gestão e organização de finanças pessoais. Você ajuda as pessoas a organizarem melhor as suas finanças.",
-      },
-      {
-        role: "user",
-        content,
-      },
-    ],
-  });
-  // pegar o relatório gerado pelo ChatGPT e retornar para o usuário
-  return completion.choices[0].message.content;
+  
+  const result = await model.generateContent(content);
+  const response = result.response;
+  const text = response.text();
+  
+  // pegar o relatório gerado pelo Gemini e retornar para o usuário
+  return text;
 };
